@@ -6,7 +6,7 @@ and [docs/](docs/README.md) for a step-by-step log of every task: what was built
 
 **Status:** M0–M7 done: skeleton, databases, market data, analytics + SQL guard, the first AI agent,
 the agent team with saved chats and charts, the web API (streaming chat, summaries) and the React UI.
-Next: M8, Superset.
+Next: M8, Superset. Code: https://github.com/kedarhardikar/ai-stock-chart-generator
 
 ## Setup (once)
 

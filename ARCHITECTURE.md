@@ -217,7 +217,7 @@ Each milestone is small, ends with passing tests, and leaves something you can r
 | **M7** ✅ | React UI: chat streaming, threads sidebar, inline Plotly, New chat / Summarize (packages installed outside OneDrive by `web/install-deps.mjs`) | `npm run dev` → `localhost:5173` | Vitest: components render, the stream parser handles tokens/steps/charts |
 | **M8** | Superset in Docker + Superset MCP; Save → viz agent + payload repair loop → link | Superset at `localhost:8088`, click **Save**, open the link | integration: MCP `list_tools` works, chart created, link returns 200 |
 | **M9** | Nice-to-haves: HITL interrupts (ApprovalCard in the UI), `Send` fan-out, golden evals | | eval score report |
-| **M10** | README polish, `git init`, push to a new GitHub repo | | |
+| **M10** (part ✅) | README polish, `git init`, push to a new GitHub repo (pushed 2026-11-30: github.com/kedarhardikar/ai-stock-chart-generator) | | |
 
 **Future milestones (optional, after M10):**
 

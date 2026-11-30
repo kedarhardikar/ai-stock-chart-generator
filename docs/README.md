@@ -22,6 +22,7 @@ These files are the "how we got here" diary.
 | 11 | [Say "not available" instead of searching for missing data](11-say-when-data-is-missing.md) | M5 follow-up | Done |
 | 12 | [The web API: FastAPI, streaming chat, conversation summaries](12-m6-fastapi-backend.md) | M6 | Done |
 | 13 | [The React UI](13-m7-react-ui.md) | M7 | Done |
+| 14 | [The project on GitHub](14-github-repo.md) | M10 (part) | Done |
 
 ## Template for new task files
 
