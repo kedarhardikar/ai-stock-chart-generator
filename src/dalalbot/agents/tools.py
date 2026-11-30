@@ -6,22 +6,34 @@ read them and try again; that is how the SQL self-repair loop works.
 """
 
 import json
-from datetime import date
+from datetime import date, timedelta
 
 from langchain_core.tools import tool
 
 from dalalbot.analytics.prices import load_prices
 from dalalbot.analytics.summary import compare, stock_summary
-from dalalbot.charts import ChartKind, build_figure, save_chart
+from dalalbot.analytics.technicals import WARMUP_DAYS, technical_snapshot, technical_table
+from dalalbot.chart_recipes import (
+    RECIPES,
+    ChartSpecError,
+    RecipeName,
+    build_recipe_figure,
+    load_window,
+    recipe_catalog,
+    validate_recipe_spec,
+)
+from dalalbot.charts import save_chart
 from dalalbot.data.ingest import UnknownSymbolError, ensure_data
 from dalalbot.data.symbols import resolve_symbol
 from dalalbot.db import connect
 from dalalbot.mcp_clients import call_tool, market_session
+from dalalbot.sql_charts import ChartType, figure_from_rows, parse_spec
 from dalalbot.sql_guard import UnsafeSqlError, run_readonly_query
 
 BENCHMARK = "NIFTY50"
 MAX_ROWS_SHOWN = 40  # rows of a SQL result shown to the LLM (protects the free token quota)
-SQL_ERROR_PREFIX = "SQL ERROR:"  # the graph counts tool results starting with this
+SQL_ERROR_PREFIX = "SQL ERROR:"  # the graph counts tool results starting with these two
+CHART_ERROR_PREFIX = "CHART ERROR:"
 
 
 def format_table(columns: list[str], rows: list[tuple], max_rows: int = MAX_ROWS_SHOWN) -> str:
@@ -69,8 +81,8 @@ async def load_stock_data(symbols: list[str]) -> str:
 @tool
 def analyze_stocks(symbols: list[str], start_date: str | None = None, end_date: str | None = None) -> str:
     """Correct, pre-computed statistics for one or more stocks over a period. ALWAYS use this for
-    returns, CAGR, volatility, Sharpe ratio, max drawdown, RSI, 200-day average, beta vs NIFTY 50
-    and correlation; never calculate these yourself.
+    returns, CAGR, volatility, Sharpe ratio, max drawdown, beta vs NIFTY 50 and correlation; never
+    calculate these yourself. (RSI, MACD, moving averages, Bollinger: use technical_indicators.)
     start_date / end_date: 'YYYY-MM-DD' (omit for all stored history). With 2+ stocks, all are
     compared over the dates they have in common. Percentages are already in %.
     Returns JSON."""
@@ -96,13 +108,38 @@ def analyze_stocks(symbols: list[str], start_date: str | None = None, end_date: 
 
 
 @tool
+def technical_indicators(symbols: list[str], start_date: str | None = None, end_date: str | None = None) -> str:
+    """Technical indicators for one or more stocks, side by side: SMA and EMA 20/50/200, % above the
+    50/200-day averages, golden/death crosses (50-day vs 200-day), RSI 14 (latest + min/avg/max and
+    days above 70 / below 30 in the period), MACD 12/26/9 (line, signal, histogram, signal crosses)
+    and Bollinger bands 20/2 (%B, bandwidth). ALWAYS use this for indicator questions; never
+    calculate them yourself. Values are as of end_date (or the latest stored day); the period
+    start_date..end_date ('YYYY-MM-DD') is used for the min/avg/max and the crossovers.
+    Computed on close prices (split-adjusted), as broker charts do. "n/a" = not enough history."""
+    try:
+        start = date.fromisoformat(start_date) if start_date else None
+        end = date.fromisoformat(end_date) if end_date else None
+        syms = [s.strip().upper() for s in symbols]
+        # load extra history before `start` so the 200-day average already exists on day one
+        load_from = start - timedelta(days=WARMUP_DAYS) if start else None
+        with connect("reader") as conn:
+            closes = load_prices(conn, syms, start=load_from, end=end, column="close")
+        snapshots = {s: technical_snapshot(closes[s], start=start, end=end) for s in syms}
+    except (LookupError, ValueError) as e:
+        return f"ERROR: {e}"
+    first = min(s["period_start"] for s in snapshots.values())
+    last = max(s["as_of"] for s in snapshots.values())
+    header = f"Technical indicators (close prices), period {first} to {last}:"
+    return header + "\n" + format_table(["metric", *syms], technical_table(snapshots))
+
+
+@tool
 def run_sql(query: str) -> str:
-    """Run ONE read-only PostgreSQL SELECT for questions analyze_stocks can't answer (e.g. highest
+    """Run ONE read-only PostgreSQL SELECT for questions the other tools can't answer (e.g. highest
     close, biggest one-day moves, average volume, prices on a date, monthly figures).
-    Tables (always write the schema):
-      analytics.daily_prices(symbol, company_name, is_index, trade_date, open, high, low, close, adj_close, volume)
-      raw.symbols(symbol, yahoo_symbol, company_name, series, isin, listing_date, is_index)
-    Use adj_close for returns and comparisons over time; close is the actual traded price.
+    Any table and column listed in your instructions can be queried (always write the schema);
+    analytics.daily_prices is the easiest. Use adj_close for returns and comparisons over time;
+    close is the actual traded price.
     Aggregate in SQL; at most 40 rows are shown. If the result starts with 'SQL ERROR', read the
     message, fix the query and call run_sql again."""
     try:
@@ -140,27 +177,85 @@ async def get_live_quote(symbols: list[str]) -> str:
 
 @tool(response_format="content_and_artifact")
 def make_chart(
-    symbols: list[str], kind: ChartKind = "growth", start_date: str | None = None, end_date: str | None = None
+    symbols: list[str],
+    kind: RecipeName = "growth",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    options: dict | None = None,
 ) -> tuple[str, dict | None]:
-    """Draw a chart of stored daily prices and save it as a file the user can open.
-    kind: "growth" (growth of ₹100, best for comparing stocks), "price" (adjusted price) or
-    "drawdown" (% below previous peak). Dates 'YYYY-MM-DD' (omit for all stored history).
-    The stocks must already be loaded."""
+    """Draw a chart of stored daily prices (the code loads the data; you only choose the chart).
+    Dates 'YYYY-MM-DD' (omit for all stored history). The stocks must already be loaded.
+    `options` is optional: only the keys listed for that kind, e.g. {"windows": [50, 200]}.
+    Call it again for each extra chart the user wants. Kinds:
+    """
     try:
         start = date.fromisoformat(start_date) if start_date else None
         end = date.fromisoformat(end_date) if end_date else None
-        syms = [s.strip().upper() for s in symbols]
+        spec = validate_recipe_spec(kind, symbols, start, end, options)
+        load_from, load_to = load_window(spec)
         with connect("reader") as conn:
-            prices = load_prices(conn, syms, start=start, end=end)
-        chart = save_chart(build_figure(prices, kind), syms, kind)
+            frames = {
+                c: load_prices(conn, spec["symbols"], start=load_from, end=load_to, column=c)
+                for c in RECIPES[kind].columns
+            }
+        fig = build_recipe_figure(spec, frames)
+        chart = save_chart(fig, spec["symbols"], kind, spec=spec)
+    except ChartSpecError as e:
+        return f"{CHART_ERROR_PREFIX} {str(e).rstrip('.')}. Fix the arguments and call make_chart again.", None
     except (LookupError, ValueError) as e:
         return f"ERROR: {e}", None
     return f"Chart saved: {chart['title']}\nOpen it: {chart['html_path']}", chart
 
 
-ANALYST_TOOLS = [find_stock, load_stock_data, analyze_stocks, run_sql]  # M4 solo analyst
+make_chart.description += "\n" + recipe_catalog()
+
+
+@tool(response_format="content_and_artifact")
+def make_sql_chart(
+    query: str,
+    chart_type: ChartType,
+    x: str,
+    title: str,
+    y: list[str] | None = None,
+    series: str | None = None,
+    z: str | None = None,
+    x_title: str | None = None,
+    y_title: str | None = None,
+) -> tuple[str, dict | None]:
+    """Draw a chart from ONE read-only SELECT on the market database, for charts make_chart has no
+    kind for (e.g. average volume by month, highest close per year, 52-week highs of several stocks).
+    The rows go straight from the database into the chart. Name the result columns with AS and use
+    them for: x (x axis), y (one or more numeric columns), series (optional column that splits rows
+    into separate lines/bars, e.g. symbol), z (heatmap colour). chart_type: line, bar, area, scatter,
+    histogram (counts the values of x; no y) or heatmap (x, one y, z). Order the rows in SQL.
+    If the result starts with 'SQL ERROR' or 'CHART ERROR', read it, fix the query/spec and call again."""
+    try:
+        spec = parse_spec(chart_type=chart_type, x=x, y=y or [], series=series, z=z, title=title,
+                          x_title=x_title, y_title=y_title)  # fmt: skip
+        result = run_readonly_query(query)
+        fig = figure_from_rows(result.columns, result.rows, spec)
+    except UnsafeSqlError as e:
+        return f"{SQL_ERROR_PREFIX} {str(e).rstrip('.')}. Fix the query and call make_sql_chart again.", None
+    except ChartSpecError as e:
+        return f"{CHART_ERROR_PREFIX} {str(e).rstrip('.')}. Fix it and call make_sql_chart again.", None
+    symbols = _symbols_in(result.columns, result.rows, spec)
+    stored = {"type": "sql", "sql": query, "chart": spec.model_dump(), "truncated": result.truncated}
+    chart = save_chart(fig, symbols, f"sql-{chart_type}", spec=stored)
+    note = " (row limit reached: only the first rows are drawn)" if result.truncated else ""
+    return f"Chart saved{note}: {chart['title']} ({len(result.rows)} rows)\nOpen it: {chart['html_path']}", chart
+
+
+def _symbols_in(columns: list[str], rows: list[tuple], spec) -> list[str]:
+    """The stocks a SQL chart is about, when it has a symbol column (used for the file name / UI)."""
+    if "symbol" not in columns:
+        return []
+    i = columns.index("symbol")
+    return list(dict.fromkeys(str(r[i]) for r in rows))[:20]
+
+
+ANALYST_TOOLS = [find_stock, load_stock_data, analyze_stocks, technical_indicators, run_sql]  # M4 solo analyst
 
 # M5 team: each worker only gets the tools for its own job.
 DATA_TOOLS = [find_stock, load_stock_data, get_live_quote]
-TEAM_ANALYST_TOOLS = [analyze_stocks, run_sql]
-VIZ_TOOLS = [make_chart]
+TEAM_ANALYST_TOOLS = [analyze_stocks, technical_indicators, run_sql]
+VIZ_TOOLS = [make_chart, make_sql_chart]

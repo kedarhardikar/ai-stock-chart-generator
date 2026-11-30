@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from dalalbot.agents.memory import FINAL_NAME, KEEP_RECENT_TURNS, fold, needs_summary
 from dalalbot.agents.prompts import (
     DATA_PROMPT,
+    NO_DATA_REPLY,
     RESPONDER_PROMPT,
     SUPERVISOR_PROMPT,
     TEAM_ANALYST_PROMPT,
@@ -52,11 +53,15 @@ PAST_TURNS_SHOWN = 4  # earlier question/answer pairs included as context
 
 class Route(BaseModel):
     """The supervisor's decision (structured output: the LLM must fill exactly these fields).
-    `question_needs_numbers` comes first so the model answers it before choosing `next`."""
+    The two questions come first so the model answers them before choosing `next`."""
 
     question_needs_numbers: bool = Field(
         default=False,
         description="Does the user's current question ask how stocks performed, to compare them, or for any number?",
+    )
+    question_wants_chart: bool = Field(
+        default=False,
+        description="Does the user's current question ask for a chart, graph, plot, heatmap or anything visual?",
     )
     next: Literal["data", "analyst", "viz", "finish"] = Field(description="who works next")
     task: str = Field(default="", description="a clear, specific instruction for that worker (empty for finish)")
@@ -122,6 +127,14 @@ def charts_this_turn(messages: list[BaseMessage]) -> list[dict]:
 
 def reported_this_turn(messages: list[BaseMessage], worker: str) -> bool:
     return any(getattr(m, "name", None) == worker for m in _this_turn(messages))
+
+
+def stopped_this_turn(messages: list[BaseMessage]) -> bool:
+    """Did a worker report this turn that the data doesn't exist, or that it failed?"""
+    return any(
+        getattr(m, "name", None) in WORKERS and _text(m).lstrip().startswith((NO_DATA_REPLY, "FAILED"))
+        for m in _this_turn(messages)
+    )
 
 
 def strip_file_paths(text: str) -> str:
@@ -198,6 +211,16 @@ def build_team_graph(
         if next_step == "finish" and decision.question_needs_numbers and not reported_this_turn(state["messages"], "analyst"):
             next_step = "analyst"
             task = task or "Answer the user's current question with the key numbers and their dates."
+        # Same for charts: a request for a chart is not finished until viz has reported,
+        # unless the team found the data doesn't exist (NOT AVAILABLE) or a worker failed.
+        elif (
+            next_step == "finish"
+            and decision.question_wants_chart
+            and not reported_this_turn(state["messages"], "viz")
+            and not stopped_this_turn(state["messages"])
+        ):
+            next_step = "viz"
+            task = task or "Draw the chart(s) the user asked for in their current question."
         return {"next": next_step, "task": task, "hops": hops + 1}
 
     def make_worker_node(name: str):

@@ -11,7 +11,7 @@ import { describe as describeStep } from "./StepList";
 import ThreadSidebar, { shortTime } from "./ThreadSidebar";
 
 // Plotly can't draw in a fake DOM: replace it with a spy.
-const plotly = vi.hoisted(() => ({ react: vi.fn(async () => {}), purge: vi.fn() }));
+const plotly = vi.hoisted(() => ({ react: vi.fn(async () => {}), relayout: vi.fn(async () => {}), purge: vi.fn() }));
 vi.mock("plotly.js-dist-min", () => ({ default: plotly }));
 
 afterEach(() => vi.restoreAllMocks());

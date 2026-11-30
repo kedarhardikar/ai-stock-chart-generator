@@ -96,6 +96,34 @@ def test_numbers_question_is_not_finished_without_the_analyst():
     assert [name for name, _ in calls] == ["viz", "analyst"]
 
 
+def test_chart_request_is_not_finished_without_viz():
+    # The router stops after the analyst's numbers, but also says the user asked for a chart.
+    graph = team(
+        Route(question_needs_numbers=True, question_wants_chart=True, next="analyst", task="RSI of TCS"),
+        Route(question_needs_numbers=True, question_wants_chart=True, next="finish"),  # code sends this to viz
+        Route(question_needs_numbers=True, question_wants_chart=True, next="finish"),  # now allowed
+    )
+    state = ask(graph, "show the RSI of TCS and a heatmap")
+    assert [name for name, _ in calls] == ["analyst", "viz"]
+    assert len(state["charts"]) == 1
+
+
+def test_chart_request_for_missing_data_can_finish_without_viz():
+    workers = {
+        "data": fake_worker("data", "unused"),
+        "analyst": fake_worker("analyst", "NOT AVAILABLE: dalalbot has no FII/DII flow data."),
+        "viz": fake_worker("viz", "unused", chart=CHART),
+    }
+    graph = team(
+        Route(question_wants_chart=True, next="analyst", task="check whether this data exists"),
+        Route(question_wants_chart=True, next="finish"),  # allowed: the data doesn't exist
+        workers=workers,
+    )
+    state = ask(graph, "chart the FII flows")
+    assert [name for name, _ in calls] == ["analyst"]
+    assert state.get("charts", []) == []
+
+
 def test_small_talk_can_finish_without_the_analyst():
     ask(team(Route(question_needs_numbers=False, next="finish")), "hi!")
     assert calls == []

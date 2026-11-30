@@ -52,8 +52,9 @@ def chart_out(chart: dict) -> dict:
         return f"{CHART_URL_PREFIX}/{Path(chart[key]).name}" if chart.get(key) else None
 
     return ChartOut(
-        title=chart.get("title", ""), kind=chart.get("kind", ""), symbols=chart.get("symbols", []),
-        html_url=url("html_path"), json_url=url("json_path"),
+        id=chart.get("id"), title=chart.get("title", ""), kind=chart.get("kind", ""),
+        symbols=chart.get("symbols", []), html_url=url("html_path"), json_url=url("json_path"),
+        spec=chart.get("spec"),
     ).model_dump()
 
 

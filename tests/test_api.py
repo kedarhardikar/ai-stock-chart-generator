@@ -23,6 +23,9 @@ CHART = {
     "title": "TCS, INFY: growth", "kind": "growth", "symbols": ["TCS", "INFY"],
     "html_path": "C:/somewhere/tmp/charts/20261127-TCS-INFY-growth.html",
     "json_path": "C:/somewhere/tmp/charts/20261127-TCS-INFY-growth.json",
+    "id": "20261127-TCS-INFY-growth",
+    "spec": {"type": "recipe", "recipe": "growth", "symbols": ["TCS", "INFY"], "start_date": "2025-11-27",
+             "end_date": None, "options": {}},
 }
 ANSWER = "TCS fell 25.53% while INFY fell 15.30%."
 
@@ -145,6 +148,7 @@ async def test_answer_tokens_stream_and_final_answer_has_chart_links(client):
     answer = dict(events)["answer"]
     assert answer["text"] == ANSWER  # file links removed: the UI draws the chart itself
     assert answer["charts"] == [{
+        "id": "20261127-TCS-INFY-growth", "spec": CHART["spec"],  # the spec rides along (Superset, M8)
         "title": "TCS, INFY: growth", "kind": "growth", "symbols": ["TCS", "INFY"],
         "html_url": "/charts/files/20261127-TCS-INFY-growth.html",
         "json_url": "/charts/files/20261127-TCS-INFY-growth.json",

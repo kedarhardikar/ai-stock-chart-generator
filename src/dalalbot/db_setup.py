@@ -100,4 +100,9 @@ def setup_databases() -> None:
     print(f"Setting up databases on {s.pg_host}:{s.pg_port}")
     setup_cluster(s)
     setup_market_tables(s)
+    # The agents' description of the data comes from the tables' COMMENTs: keep it in step.
+    from dalalbot.schema_doc import DATA_SCOPE_FILE, write_data_scope
+
+    write_data_scope()
+    print(f"  data scope for the agents: {DATA_SCOPE_FILE.name} regenerated")
     print("Done.")

@@ -1,6 +1,8 @@
 // The shapes of the data the backend sends (see src/dalalbot/api/schemas.py and agents/events.py).
 
 export type Chart = {
+  id?: string | null; // unique chart id (its file name)
+  spec?: Record<string, unknown> | null; // how the backend rebuilds it (recipe or SQL + chart spec)
   title: string;
   kind: string;
   symbols: string[];

@@ -10,7 +10,8 @@ This is M4's analyst loop made generic, so the data, analyst and viz agents (M5)
                       ▼                           ▼
                      END ◀──────────────────  give_up
 
-The SQL failure counter only matters for workers that have the run_sql tool.
+The failure counter only matters for workers with tools that write SQL or chart specs (RETRIED_TOOLS):
+their error text goes back to the LLM to fix, but after 3 failures in a row the worker stops.
 """
 
 from collections.abc import Callable
@@ -23,10 +24,12 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from dalalbot.agents.tools import SQL_ERROR_PREFIX
+from dalalbot.agents.tools import CHART_ERROR_PREFIX, SQL_ERROR_PREFIX
 
 MAX_SQL_FAILURES = 3
 BAD_TOOL_CALL_RETRIES = 2
+RETRIED_TOOLS = {"run_sql", "make_sql_chart", "make_chart"}
+FAILURE_PREFIXES = (SQL_ERROR_PREFIX, CHART_ERROR_PREFIX)
 
 
 def is_bad_tool_call_error(error: Exception) -> bool:
@@ -39,7 +42,7 @@ def is_bad_tool_call_error(error: Exception) -> bool:
 class WorkerState(MessagesState):
     """The conversation (`messages`, from MessagesState) plus our own counter."""
 
-    sql_failures: int  # consecutive failed run_sql calls in the current question
+    sql_failures: int  # consecutive failed SQL / chart-spec calls in the current question
 
 
 def build_worker(
@@ -78,18 +81,19 @@ def build_worker(
         result = await tool_node.ainvoke({"messages": state["messages"]})
         failures = state.get("sql_failures", 0)
         for message in result["messages"]:
-            if isinstance(message, ToolMessage) and message.name == "run_sql":
-                failed = str(message.content).startswith(SQL_ERROR_PREFIX)
+            if isinstance(message, ToolMessage) and message.name in RETRIED_TOOLS:
+                failed = str(message.content).startswith(FAILURE_PREFIXES)
                 failures = failures + 1 if failed else 0
         return {"messages": result["messages"], "sql_failures": failures}
 
     def give_up(state: WorkerState) -> dict:
-        last_error = next(
-            (m.content for m in reversed(state["messages"]) if isinstance(m, ToolMessage) and m.name == "run_sql"),
-            "",
+        last = next(
+            (m for m in reversed(state["messages"]) if isinstance(m, ToolMessage) and m.name in RETRIED_TOOLS), None
         )
+        last_error = last.content if last else ""
+        what = "chart" if last is not None and last.name != "run_sql" else "database query"
         text = (
-            f"Sorry, I couldn't write a working database query after {MAX_SQL_FAILURES} attempts, "
+            f"Sorry, I couldn't write a working {what} after {MAX_SQL_FAILURES} attempts, "
             f"so I stopped rather than guess. The last error was:\n{last_error}\n"
             "Try rephrasing the question, or ask for something more specific."
         )

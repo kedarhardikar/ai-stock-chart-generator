@@ -91,7 +91,7 @@ Python functions** the agent calls as tools. Free-form code execution can come l
 |---|---|---|
 | **data** | `resolve_symbol`, `ensure_data` (market MCP → Postgres), `data_status` | Unknown symbol → fuzzy-search the symbol master → ask the user to pick |
 | **analyst** | `run_sql` (guarded, read-only), analytics functions, `propose_view` (HITL) | SQL error or guard rejection → error fed back → retry (max 3) |
-| **viz** | `make_plotly_spec` (inline chart). On **Save**: Superset MCP tools (dataset → chart → dashboard), returns the link | Superset rejects the payload → error fed back → retry (max 2) |
+| **viz** | `make_chart` (14 recipes: candlestick, RSI, MACD, Bollinger, heatmaps...) and `make_sql_chart` (guarded SELECT + chart spec); each chart stores its `spec` (docs/15). On **Save**: Superset MCP tools (dataset → chart → dashboard), returns the link | Superset rejects the payload → error fed back → retry (max 2) |
 | **supervisor** | none (routing only, Pydantic structured output) | Hard cap of 8 hops per question |
 
 **Shared state:** messages, resolved symbols, last query result (stored as a reference, not raw rows), chart spec,
@@ -215,6 +215,7 @@ Each milestone is small, ends with passing tests, and leaves something you can r
 | **M5** ✅ | Multi-agent supervisor (data / analyst / viz) + Postgres-saved chats + charts to `tmp/charts` + live quotes (own `get_quote`; bahi-mcp dropped: it hangs as an MCP server here) | `uv run python -m dalalbot.agents.chat --thread …` | unit: routing with a scripted router, resume, hop cap, invented chart paths removed |
 | **M6** ✅ | FastAPI backend: the endpoints above (except `resume` → M9 and `charts/save` → M8), SSE streaming, **conversation summarising** (moved from M5) | `uv run python -m dalalbot.api` then open `localhost:8000/docs` | pytest + httpx: each endpoint with a fake graph, SSE events arrive in order |
 | **M7** ✅ | React UI: chat streaming, threads sidebar, inline Plotly, New chat / Summarize (packages installed outside OneDrive by `web/install-deps.mjs`) | `npm run dev` → `localhost:5173` | Vitest: components render, the stream parser handles tokens/steps/charts |
+| **M8 Part A** ✅ | Generated DATA_SCOPE (all tables/columns), `technical_indicators` tool, 14 chart recipes + SQL charts with stored specs, multi-panel charts in the UI (docs/15) | ask for a candlestick / MACD / heatmap in the app | unit: recipes, spec checks, guard on the SQL chart path; llm: RSI+MACD question, NOT AVAILABLE |
 | **M8** | Superset in Docker + Superset MCP; Save → viz agent + payload repair loop → link | Superset at `localhost:8088`, click **Save**, open the link | integration: MCP `list_tools` works, chart created, link returns 200 |
 | **M9** | Nice-to-haves: HITL interrupts (ApprovalCard in the UI), `Send` fan-out, golden evals | | eval score report |
 | **M10** (part ✅) | README polish, `git init`, push to a new GitHub repo (pushed 2026-11-30: github.com/kedarhardikar/ai-stock-chart-generator) | | |

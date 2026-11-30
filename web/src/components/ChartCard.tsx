@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { themeLayout } from "../chartLayout";
 import type { Chart } from "../types";
 
 type Figure = { data: unknown[]; layout?: Record<string, unknown> };
@@ -28,32 +29,23 @@ export default function ChartCard({ chart }: { chart: Chart }) {
         if (cancelled) return;
         plotly = module.default;
         const text = getComputedStyle(element).color; // follow light / dark mode
-        const grid = { gridcolor: "rgba(128,128,128,0.2)", zerolinecolor: "rgba(128,128,128,0.35)" }; // subtle in both modes
-        const layout = figure.layout ?? {};
-        await plotly.react(
-          element,
-          figure.data,
-          {
-            ...layout,
-            xaxis: { ...(layout.xaxis as object), ...grid },
-            yaxis: { ...(layout.yaxis as object), ...grid },
-            title: undefined, // the card shows the title
-            autosize: true,
-            height: 340,
-            margin: { l: 50, r: 20, t: 20, b: 40 },
-            paper_bgcolor: "rgba(0,0,0,0)",
-            plot_bgcolor: "rgba(0,0,0,0)",
-            font: { color: text },
-            legend: { orientation: "h", y: -0.15 },
-          },
-          { responsive: true, displaylogo: false },
-        );
+        await plotly.react(element, figure.data, themeLayout(figure.layout ?? {}, text), {
+          responsive: true,
+          displaylogo: false,
+        });
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }
     })();
+    // Switching light <-> dark while the chart is on screen: re-colour its text.
+    const scheme = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const recolour = () => {
+      if (plotly) void plotly.relayout(element, { font: { color: getComputedStyle(element).color } });
+    };
+    scheme?.addEventListener?.("change", recolour);
     return () => {
       cancelled = true;
+      scheme?.removeEventListener?.("change", recolour);
       if (plotly) plotly.purge(element);
     };
   }, [chart.json_url]);

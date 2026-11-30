@@ -7,6 +7,7 @@ the first few values are NaN until there is enough history.
                   > 70 often read as "overbought", < 30 as "oversold"
     MACD(12,26,9) EMA12 - EMA26, its 9-day EMA "signal" line, and their difference "histogram"
     Bollinger(20, 2)  SMA20 +/- 2 standard deviations (population std, as in most charting tools)
+    crossovers    the days one line crosses another (golden / death cross, MACD signal crosses)
 """
 
 import numpy as np
@@ -60,3 +61,13 @@ def bollinger(prices: pd.Series, window: int = 20, k: float = 2.0) -> pd.DataFra
     middle = sma(prices, window)
     std = prices.rolling(window, min_periods=window).std(ddof=0)
     return pd.DataFrame({"middle": middle, "upper": middle + k * std, "lower": middle - k * std})
+
+
+def crossovers(fast: pd.Series, slow: pd.Series) -> pd.Series:
+    """Days where `fast` crosses `slow`: +1 = crossed above (bullish), -1 = crossed below (bearish).
+    e.g. crossovers(sma(p, 50), sma(p, 200)) gives golden crosses (+1) and death crosses (-1).
+    Only days where both lines exist count; returns just the crossing days."""
+    both = pd.concat([fast, slow], axis=1).dropna()
+    above = (both.iloc[:, 0] > both.iloc[:, 1]).astype(int)
+    change = above.diff().dropna()
+    return change[change != 0].astype(int)

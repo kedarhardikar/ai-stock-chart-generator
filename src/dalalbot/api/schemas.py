@@ -8,11 +8,13 @@ class ChatRequest(BaseModel):
 
 
 class ChartOut(BaseModel):
+    id: str | None = Field(None, description="the chart's file name without extension (unique)")
     title: str
     kind: str
     symbols: list[str]
     html_url: str | None = Field(None, description="open in a browser (interactive Plotly page)")
     json_url: str | None = Field(None, description="Plotly figure JSON, for drawing the chart inside the UI")
+    spec: dict | None = Field(None, description="how to rebuild the chart: a recipe + options, or SQL + chart spec")
 
 
 class NewThreadOut(BaseModel):
