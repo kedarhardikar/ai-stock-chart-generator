@@ -1,0 +1,25 @@
+# secrets (keys and passwords live only in .env)
+.env
+.env.*
+!.env.example
+
+# python
+.venv
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# node (frontend, from M7)
+node_modules
+web/dist/
+
+# scratch files and logs
+*.log
+tmp/*
+!tmp/.gitkeep
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

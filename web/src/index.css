@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+/* Answers are Markdown (tables, lists, bold). Tailwind removes default styles, so give them some back. */
+.markdown {
+  line-height: 1.6;
+}
+.markdown > * + * {
+  margin-top: 0.6rem;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3 {
+  font-weight: 600;
+  font-size: 1rem;
+}
+.markdown ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+.markdown ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+}
+.markdown strong {
+  font-weight: 600;
+}
+.markdown code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85em;
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.25rem;
+  background: color-mix(in oklab, currentColor 10%, transparent);
+}
+.markdown table {
+  display: block;
+  overflow-x: auto; /* wide tables scroll inside the message, not the whole page */
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.markdown th,
+.markdown td {
+  padding: 0.35rem 0.75rem;
+  border-bottom: 1px solid color-mix(in oklab, currentColor 15%, transparent);
+  text-align: left;
+  white-space: nowrap;
+}
+.markdown th {
+  font-weight: 600;
+}
