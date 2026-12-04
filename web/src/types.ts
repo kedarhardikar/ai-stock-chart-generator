@@ -10,6 +10,9 @@ export type Chart = {
   json_url: string | null; // Plotly figure (data + layout), drawn inside the chat
 };
 
+/** A chart saved in Superset (M8): its link, and how it differs if Superset has no exact match. */
+export type SavedChart = { url: string; note: string };
+
 /** One thing the team did while answering (shown as small badges under the answer). */
 export type Step =
   | { kind: "route"; next: string; task: string }

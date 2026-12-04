@@ -87,6 +87,41 @@ describe("ChartCard", () => {
     render(<ChartCard chart={{ title: "x", kind: "price", symbols: [], html_url: null, json_url: "/charts/files/gone.json" }} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("not found (404)");
   });
+
+  const withSpec = {
+    id: "c1", title: "TCS: price", kind: "price", symbols: ["TCS"], html_url: null, json_url: "/charts/files/c1.json",
+    spec: { type: "recipe", recipe: "price" },
+  };
+  const respond = (save: Response) =>
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+      String(url) === "/charts/save" ? save : new Response(JSON.stringify({ data: [] })),
+    );
+
+  it("has no Save button when the chart has no spec (charts from before M8)", () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ data: [] })));
+    render(<ChartCard chart={{ title: "x", kind: "price", symbols: [], html_url: null, json_url: "/charts/files/x.json" }} />);
+    expect(screen.queryByRole("button", { name: /save to superset/i })).toBeNull();
+  });
+
+  it("saves to Superset and shows the link and the note", async () => {
+    respond(new Response(JSON.stringify({ url: "http://localhost:8088/explore/?slice_id=7", note: "pivot table" })));
+    render(<ChartCard chart={withSpec} />);
+    await userEvent.click(screen.getByRole("button", { name: /save to superset/i }));
+    const link = await screen.findByRole("link", { name: /open it there/i });
+    expect(link).toHaveAttribute("href", "http://localhost:8088/explore/?slice_id=7");
+    expect(screen.getByText(/pivot table/)).toBeInTheDocument();
+    const [, init] = vi.mocked(fetch).mock.calls.find(([url]) => String(url) === "/charts/save")!;
+    expect(JSON.parse(String(init!.body))).toEqual({ id: "c1", title: "TCS: price", spec: withSpec.spec });
+  });
+
+  it("shows the backend's message when Superset is off", async () => {
+    const off = "Superset is not running, so the chart was not saved there.";
+    respond(new Response(JSON.stringify({ detail: off }), { status: 503 }));
+    render(<ChartCard chart={withSpec} />);
+    await userEvent.click(screen.getByRole("button", { name: /save to superset/i }));
+    expect(await screen.findByRole("status")).toHaveTextContent(off);
+    expect(screen.getByRole("button", { name: /save to superset/i })).toBeEnabled(); // can try again
+  });
 });
 
 describe("ThreadSidebar", () => {

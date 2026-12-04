@@ -24,6 +24,7 @@ These files are the "how we got here" diary.
 | 13 | [The React UI](13-m7-react-ui.md) | M7 | Done |
 | 14 | [The project on GitHub](14-github-repo.md) | M10 (part) | Done |
 | 15 | [Full data access, indicator tool, any chart our data supports](15-full-data-access-and-charts.md) | M8 Part A | Done |
+| 16 | [Superset in Docker, and "Save to Superset" on every chart](16-m8-superset-save.md) | M8 | Done |
 
 ## Template for new task files
 

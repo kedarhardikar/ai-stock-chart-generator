@@ -15,12 +15,12 @@ Everything runs locally and costs nothing.
 |---|---|---|
 | Containers | **Docker Desktop (WSL2 backend)** runs only Superset and the Superset MCP server | Superset does not run natively on Windows |
 | Python app | Runs on Windows in a project-local `uv` venv (`.venv/`), Python 3.12 | Nothing is installed globally |
-| Database (A5) | **dalalbot's own private PostgreSQL 18 server** (`scripts/db.py`: the installed Postgres programs, but its own data folder in `C:\Users\<you>\.dalalbot`, its own port 5433 and its own password). **Three databases**: `market` (prices), `superset` (Superset's own metadata), `agent` (chat checkpoints). The Superset container reaches it via `host.docker.internal`, which M8 has to allow in `listen_addresses`/`pg_hba.conf` | DuckDB allows only one writer, so it would lock while Superset reads. TimescaleDB adds nothing for daily bars |
+| Database (A5) | **dalalbot's own private PostgreSQL 18 server** (`scripts/db.py`: the installed Postgres programs, but its own data folder in `C:\Users\<you>\.dalalbot`, its own port 5433 and its own password). **Two databases**: `market` (prices) and `agent` (chat checkpoints). Superset keeps its own metadata in SQLite inside its Docker volume (M8 decision, docs/16). The Superset container reads `market` as the read-only login via `host.docker.internal` (no `pg_hba` change was needed) | DuckDB allows only one writer, so it would lock while Superset reads. TimescaleDB adds nothing for daily bars |
 | Market data | **NSE EOD via yfinance** (`RELIANCE.NS`) through an **existing community MCP server** (chosen in M2 after reading its code), plus our own symbol master | Free, no API key. Swappable later |
 | Indicators (B6) | **Computed by us** in plain Python (pandas) and unit-tested | Saves API calls, gives correct and testable numbers |
 | LLM (C1) | **Groq free tier as primary**, **Ollama as offline fallback**. Switched with one line in `.env` | See §4 |
 | Orchestration | **LangGraph `StateGraph`, hand-built supervisor + 3 specialist agents** | Multi-agent, as requested |
-| Superset access | **Superset 6.1's built-in MCP server** (`superset mcp run`, port 5008) via `langchain-mcp-adapters` | Official, maintained |
+| Superset access | **Superset 6.1's built-in MCP server** (`superset mcp run`, port 5008), called with the plain `mcp` client from `superset.py` (docs/16) | Official, maintained |
 | Persistence | Postgres checkpointer (`ThreadedPostgresSaver`: the sync saver run in a thread, because async psycopg and MCP subprocesses need different event loops on Windows), one thread per conversation | Resume chats and time-travel |
 | Observability | **LangSmith free tier** (2 env vars) | Zero-code tracing for LangGraph. Fully local alternative: Arize Phoenix container |
 | Serving (C4) | **FastAPI backend** (port 8000) runs the graph and streams to the browser over **Server-Sent Events (SSE)**. `langgraph dev` + Studio stays available for visual debugging | React needs an API to talk to. SSE is one-way streaming, simpler than WebSockets |
@@ -91,7 +91,7 @@ Python functions** the agent calls as tools. Free-form code execution can come l
 |---|---|---|
 | **data** | `resolve_symbol`, `ensure_data` (market MCP → Postgres), `data_status` | Unknown symbol → fuzzy-search the symbol master → ask the user to pick |
 | **analyst** | `run_sql` (guarded, read-only), analytics functions, `propose_view` (HITL) | SQL error or guard rejection → error fed back → retry (max 3) |
-| **viz** | `make_chart` (14 recipes: candlestick, RSI, MACD, Bollinger, heatmaps...) and `make_sql_chart` (guarded SELECT + chart spec); each chart stores its `spec` (docs/15). On **Save**: Superset MCP tools (dataset → chart → dashboard), returns the link | Superset rejects the payload → error fed back → retry (max 2) |
+| **viz** | `make_chart` (14 recipes: candlestick, RSI, MACD, Bollinger, heatmaps...) and `make_sql_chart` (guarded SELECT + chart spec); each chart stores its `spec` (docs/15). **Save to Superset** is plain code, not this agent: the stored spec → Superset MCP (dataset → chart) → link (docs/16) | Superset off or refusing → one clear message, no retry |
 | **supervisor** | none (routing only, Pydantic structured output) | Hard cap of 8 hops per question |
 
 **Shared state:** messages, resolved symbols, last query result (stored as a reference, not raw rows), chart spec,
@@ -134,8 +134,9 @@ dalalbot/
 ├── ARCHITECTURE.md           this file
 ├── pyproject.toml            dependencies (uv)
 ├── .env.example              copy to .env, fill in keys
-├── docker/
+├── superset/              (M8, docs/16)
 │   ├── docker-compose.yml    superset + superset-mcp (Postgres runs outside Docker)
+│   ├── Dockerfile            superset 6.1 + fastmcp + psycopg2
 │   └── superset_config.py
 ├── sql/
 │   ├── market_schema.sql     tables + views of the market DB
@@ -146,7 +147,9 @@ dalalbot/
 │   ├── db.py                 Postgres connections
 │   ├── sql_guard.py          SELECT-only / LIMIT / timeout checks
 │   ├── market_server.py      our own market-data MCP server (FastMCP, stdio)
-│   ├── mcp_clients.py        market MCP + Superset MCP connections
+│   ├── mcp_clients.py        market MCP connection
+│   ├── superset.py           Save to Superset: data → MCP create_virtual_dataset → generate_chart
+│   ├── superset_export.py    chart spec → Superset rows + chart config
 │   ├── data/                 symbols.py, ingest.py
 │   ├── analytics/            prices, returns, risk, indicators, summary (pure functions)
 │   ├── agents/               team.py (supervisor graph), worker.py, tools.py, prompts.py,
@@ -195,7 +198,7 @@ API endpoints (v1):
 | `POST` | `/threads/{id}/chat` | send a message; the response is an SSE stream of tokens, agent steps and chart specs |
 | `POST` | `/threads/{id}/resume` | answer a HITL pause (approve / reject / question). **M9** |
 | `POST` | `/threads/{id}/summarize` | the **Summarize now** button |
-| `POST` | `/charts/save` | push the current chart to Superset and return the link. **M8** |
+| `POST` | `/charts/save` | re-create a chart in Superset from its spec and return the link; 503 + message if Superset is off. **M8** |
 | `GET` | `/charts/files/<name>` | chart `.html` / `.json` files (added in M6) |
 | `GET` | `/health` | status + which LLM is in use (added in M6) |
 
@@ -208,7 +211,7 @@ Each milestone is small, ends with passing tests, and leaves something you can r
 | # | Milestone | You can run | Tests |
 |---|---|---|---|
 | **M0** ✅ | Project skeleton: uv, config, `.env`, `check_setup.py` | `uv run python scripts/check_setup.py` | config loads; missing key gives a clear error |
-| **M1** ✅ | Database: `scripts/init_db.py` creates the `market` + `agent` DBs, app + read-only logins, schemas and tables (the `superset` DB comes with M8) | `check_setup.py` shows Databases green | integration: app can write, reader can't write/create/drop, time limit, no access to chat DB |
+| **M1** ✅ | Database: `scripts/init_db.py` creates the `market` + `agent` DBs, app + read-only logins, schemas and tables (Superset uses its own SQLite, see M8) | `check_setup.py` shows Databases green | integration: app can write, reader can't write/create/drop, time limit, no access to chat DB |
 | **M2** ✅ | Market data: vetted existing MCP servers (too limited for loading), built our own FastMCP `market_server.py`, symbol master, `ensure_data`, NIFTY 50 seed | `uv run python -m dalalbot.data.ingest TCS` | unit: symbol resolution, idempotent upsert with fake rows. integration: real fetch of one ticker |
 | **M3** ✅ | Analytics + SQL guard (no LLM yet) | functions in a REPL | unit: hand-calculated returns/drawdown/RSI; guard blocks DROP/UPDATE/multi-statement |
 | **M4** ✅ | First agent: analyst alone in the terminal, SQL repair loop, LLM switching | `uv run python -m dalalbot.agents.cli` | unit: a fake LLM emits bad SQL, the graph repairs it in ≤3 tries. llm: one smoke question |
@@ -216,7 +219,7 @@ Each milestone is small, ends with passing tests, and leaves something you can r
 | **M6** ✅ | FastAPI backend: the endpoints above (except `resume` → M9 and `charts/save` → M8), SSE streaming, **conversation summarising** (moved from M5) | `uv run python -m dalalbot.api` then open `localhost:8000/docs` | pytest + httpx: each endpoint with a fake graph, SSE events arrive in order |
 | **M7** ✅ | React UI: chat streaming, threads sidebar, inline Plotly, New chat / Summarize (packages installed outside OneDrive by `web/install-deps.mjs`) | `npm run dev` → `localhost:5173` | Vitest: components render, the stream parser handles tokens/steps/charts |
 | **M8 Part A** ✅ | Generated DATA_SCOPE (all tables/columns), `technical_indicators` tool, 14 chart recipes + SQL charts with stored specs, multi-panel charts in the UI (docs/15) | ask for a candlestick / MACD / heatmap in the app | unit: recipes, spec checks, guard on the SQL chart path; llm: RSI+MACD question, NOT AVAILABLE |
-| **M8** | Superset in Docker + Superset MCP; Save → viz agent + payload repair loop → link | Superset at `localhost:8088`, click **Save**, open the link | integration: MCP `list_tools` works, chart created, link returns 200 |
+| **M8** ✅ | Superset 6.1 in Docker + its MCP server; **Save to Superset** on each chart rebuilds it from its stored spec (no LLM) and returns the link; Superset off → clear message (docs/16) | `scripts/superset.py up`, click **Save to Superset**, open the link | unit: spec → rows + config for every chart type, fake MCP, Superset off → 503; integration: real save of a recipe and a SQL chart |
 | **M9** | Nice-to-haves: HITL interrupts (ApprovalCard in the UI), `Send` fan-out, golden evals | | eval score report |
 | **M10** (part ✅) | README polish, `git init`, push to a new GitHub repo (pushed 2026-11-30: github.com/kedarhardikar/ai-stock-chart-generator) | | |
 

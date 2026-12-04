@@ -17,6 +17,17 @@ class ChartOut(BaseModel):
     spec: dict | None = Field(None, description="how to rebuild the chart: a recipe + options, or SQL + chart spec")
 
 
+class SaveChartRequest(BaseModel):
+    id: str | None = Field(None, max_length=120, description="the chart's id (names its data table in Superset)")
+    title: str = Field("", max_length=255)
+    spec: dict = Field(description="the chart's spec, exactly as the API sent it")
+
+
+class SaveChartOut(BaseModel):
+    url: str = Field(description="the chart in Superset (opens in your browser)")
+    note: str = Field("", description="how the Superset version differs, if Superset has no exact match")
+
+
 class NewThreadOut(BaseModel):
     thread_id: str
 

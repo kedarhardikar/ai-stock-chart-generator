@@ -6,6 +6,7 @@ on `request.app.state`, set up by main.py, so tests can put fakes there instead.
     GET  /threads/{id}/messages      reload a saved chat
     POST /threads/{id}/chat          ask a question; the reply is a Server-Sent Events stream
     POST /threads/{id}/summarize     the "Summarize now" button
+    POST /charts/save                the "Save to Superset" button (503 + message if Superset is off)
     GET  /charts/files/<name>        chart files (mounted in main.py)
 """
 
@@ -23,6 +24,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from dalalbot.agents.events import history, stream_turn, thread_title
 from dalalbot.agents.memory import summarize_thread
 from dalalbot.agents.team import strip_chart_links
+from dalalbot.superset import SupersetError
 from dalalbot.api.schemas import (
     ChartOut,
     ChatRequest,
@@ -30,6 +32,8 @@ from dalalbot.api.schemas import (
     HistoryOut,
     MessageOut,
     NewThreadOut,
+    SaveChartOut,
+    SaveChartRequest,
     SummaryOut,
     ThreadOut,
 )
@@ -136,3 +140,13 @@ async def summarize(request: Request, thread_id: ThreadId):
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     return SummaryOut(thread_id=thread_id, **result)
+
+
+@router.post("/charts/save", response_model=SaveChartOut)
+async def save_chart_to_superset(request: Request, body: SaveChartRequest):
+    """Re-create a chat chart in Superset (M8). Superset being off is a 503 with a plain message."""
+    try:
+        out = await request.app.state.save_to_superset(body.model_dump())
+    except SupersetError as e:
+        raise HTTPException(503, str(e)) from e
+    return SaveChartOut(url=out["url"], note=out.get("note", ""))

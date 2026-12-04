@@ -4,10 +4,11 @@ Chat with Indian stock market data. Ask a question in plain English, get correct
 and a chart. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design and milestone plan,
 and [docs/](docs/README.md) for a step-by-step log of every task: what was built, why, and how to verify it.
 
-**Status:** M0–M7 done: skeleton, databases, market data, analytics + SQL guard, the first AI agent,
+**Status:** M0–M8 done: skeleton, databases, market data, analytics + SQL guard, the first AI agent,
 the agent team with saved chats and charts, the web API (streaming chat, summaries), the React UI,
-and full data access with technical indicators and 14 chart types (candlestick, RSI, MACD, heatmaps...).
-Next: M8, Superset. Code: https://github.com/kedarhardikar/ai-stock-chart-generator
+full data access with technical indicators and 14 chart types (candlestick, RSI, MACD, heatmaps...),
+and M8: Superset in Docker with a **Save to Superset** button on every chart (docs/16).
+Next: M9, approve/reject cards. Code: https://github.com/kedarhardikar/ai-stock-chart-generator
 
 ## Setup (once)
 

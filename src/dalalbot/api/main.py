@@ -19,7 +19,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from dalalbot import charts
+from dalalbot import charts, superset
 from dalalbot.api.routes import CHART_URL_PREFIX, router
 
 log = logging.getLogger("dalalbot.api")
@@ -55,7 +55,9 @@ async def lifespan(app: FastAPI):
         yield
 
 
-def create_app(graph=None, summarizer=None, list_threads=None, llm_name: str = "test") -> FastAPI:
+def create_app(
+    graph=None, summarizer=None, list_threads=None, llm_name: str = "test", save_to_superset=None
+) -> FastAPI:
     app = FastAPI(
         title="dalalbot API",
         description="Chat with Indian stock market data. The chat endpoint streams Server-Sent Events.",
@@ -67,6 +69,7 @@ def create_app(graph=None, summarizer=None, list_threads=None, llm_name: str = "
     app.state.list_threads = list_threads or (lambda limit: [])
     app.state.llm_name = llm_name
     app.state.busy_threads = set()
+    app.state.save_to_superset = save_to_superset or superset.save_to_superset  # M8 Save button
 
     app.add_middleware(CORSMiddleware, allow_origins=UI_ORIGINS, allow_methods=["*"], allow_headers=["*"])
     app.include_router(router)

@@ -1,0 +1,72 @@
+# Superset 6.1 + its MCP server for dalalbot (M8). Start/stop with:
+#     uv run python scripts/superset.py up | down | status
+# (the script passes --env-file ../.env, which fills in the ${...} values below).
+#
+#   superset-init  one-off: create/upgrade Superset's tables, the admin login, and the
+#                  connection to dalalbot's market database (read-only login)
+#   superset       the web app        http://localhost:8088
+#   superset-mcp   the MCP server     http://localhost:5008/mcp   (what dalalbot's Save uses)
+
+name: dalalbot-superset
+
+x-superset: &superset
+  build: .
+  image: dalalbot/superset:6.1.0
+  environment:
+    SUPERSET_CONFIG_PATH: /app/dalalbot/superset_config.py
+    SUPERSET_SECRET_KEY: "${SUPERSET_SECRET_KEY:?run uv run python scripts/superset.py setup}"
+  volumes:
+    - ./superset_config.py:/app/dalalbot/superset_config.py:ro
+    - superset_home:/app/superset_home  # lives inside Docker's disk (D:\DockerData)
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
+services:
+  superset-init:
+    <<: *superset
+    environment:
+      SUPERSET_CONFIG_PATH: /app/dalalbot/superset_config.py
+      SUPERSET_SECRET_KEY: "${SUPERSET_SECRET_KEY:?run uv run python scripts/superset.py setup}"
+      ADMIN_PASSWORD: "${SUPERSET_ADMIN_PASSWORD:?run uv run python scripts/superset.py setup}"
+      MARKET_URI: "postgresql+psycopg2://${PG_READER_USER:-dalalbot_reader}:${PG_READER_PASSWORD:?run scripts/init_db.py first}@host.docker.internal:${PG_PORT:-5433}/${PG_MARKET_DB:-market}"
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        superset db upgrade
+        superset fab create-admin --username admin --firstname dalalbot --lastname admin \
+          --email admin@localhost --password "$$ADMIN_PASSWORD" || true
+        superset fab reset-password --username admin --password "$$ADMIN_PASSWORD"
+        superset init
+        superset set_database_uri --database_name "dalalbot market" --uri "$$MARKET_URI"
+        echo "superset-init: done"
+    restart: "no"
+
+  superset:
+    <<: *superset
+    ports:
+      - "127.0.0.1:8088:8088"
+    depends_on:
+      superset-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  superset-mcp:
+    <<: *superset
+    command: ["superset", "mcp", "run", "--host", "0.0.0.0", "--port", "5008"]
+    ports:
+      - "127.0.0.1:5008:5008"
+    healthcheck:  # the image's own check looks at port 8088 (the web app), not this server
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import socket; socket.create_connection(('localhost', 5008), 2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      superset-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  superset_home:

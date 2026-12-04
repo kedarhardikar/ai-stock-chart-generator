@@ -25,6 +25,7 @@ SELECT t.table_schema, t.table_name,
        obj_description(format('%%I.%%I', t.table_schema, t.table_name)::regclass, 'pg_class') AS description
 FROM information_schema.tables AS t
 WHERE t.table_schema = ANY(%s)
+  AND NOT starts_with(t.table_name, 'superset_')  -- copies of chart data made for Superset (M8)
 ORDER BY array_position(%s::text[], t.table_schema::text), t.table_name
 """
 _COLUMNS = """

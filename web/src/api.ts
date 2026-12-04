@@ -2,7 +2,7 @@
 // http://127.0.0.1:8000 (see vite.config.ts), so the URLs here have no host.
 
 import { readEvents } from "./sse";
-import type { History, ServerEvent, ThreadInfo } from "./types";
+import type { Chart, History, SavedChart, ServerEvent, ThreadInfo } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -57,6 +57,14 @@ export const api = {
   summarize: (threadId: string) =>
     request<{ summary: string; folded_turns: number }>(`/threads/${encodeURIComponent(threadId)}/summarize`, {
       method: "POST",
+    }),
+
+  /** M8: re-create a chart in Superset. If Superset is off, the error message says so. */
+  saveToSuperset: (chart: Chart) =>
+    request<SavedChart>("/charts/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: chart.id, title: chart.title, spec: chart.spec }),
     }),
 
   /** Ask a question; yields the answer's events as they stream in. */
